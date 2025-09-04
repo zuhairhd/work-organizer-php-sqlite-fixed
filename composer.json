@@ -1,0 +1,16 @@
+{
+  "name": "zuhairhd/work-organizer-12lists",
+  "description": "12 Lists Work Organizer (PHP + SQLite) with optional Google Calendar & People integration",
+  "type": "project",
+  "require": {
+    "php": ">=8.1",
+    "ext-pdo": "*",
+    "ext-sodium": "*",
+    "google/apiclient": "^2.18"
+  },
+  "autoload": {
+    "psr-4": {
+      "App\\": "lib/"
+    }
+  }
+}
