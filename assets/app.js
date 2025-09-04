@@ -1,40 +1,40 @@
-
-// Tiny helpers
-const $ = (sel, ctx=document) => ctx.querySelector(sel);
-const $$ = (sel, ctx=document) => Array.from(ctx.querySelectorAll(sel));
-
-// Tabs
-$$('.tabbar button').forEach(btn=>{
-  btn.addEventListener('click', e=>{
-    $$('.tabbar button').forEach(b=>b.classList.remove('active'));
-    btn.classList.add('active');
-    const target = btn.dataset.target;
-    $$('.section').forEach(s=>s.classList.remove('active'));
-    $('#'+target).classList.add('active');
-    history.replaceState(null,'',`#${target}`);
-  });
-});
-
-// Persist selected tab via hash
-window.addEventListener('load', ()=>{
-  const hash = location.hash?.replace('#','');
-  if(hash && $('#'+hash)){
-    document.querySelector(`.tabbar button[data-target="${hash}"]`)?.click();
-  } else {
-    document.querySelector(`.tabbar button`).click();
+// Safe tab initializer with fallback
+(function () {
+  function ready(fn) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', fn);
+    } else { fn(); }
   }
-});
 
-// Generic form submit via fetch to actions.php
-$$('form[data-ajax]').forEach(form=>{
-  form.addEventListener('submit', async (e)=>{
-    e.preventDefault();
-    const fd = new FormData(form);
-    const res = await fetch('actions.php', { method:'POST', body: fd });
-    const html = await res.text();
-    // naive refresh of the whole section
-    const target = form.closest('.section').id;
-    location.hash = '#'+target;
-    location.reload();
+  ready(function () {
+    const tabButtons = Array.from(document.querySelectorAll('.tabbar button'));
+    const sections = Array.from(document.querySelectorAll('.section'));
+    if (!tabButtons.length || !sections.length) return;
+
+    function show(id) {
+      sections.forEach(s => s.classList.toggle('active', s.id === id));
+      tabButtons.forEach(b => b.classList.toggle('active', b.dataset.target === id));
+      if (id) history.replaceState(null, '', '#' + id);
+    }
+
+    tabButtons.forEach(btn => {
+      btn.addEventListener('click', () => show(btn.dataset.target));
+    });
+
+    const fromHash = location.hash ? location.hash.slice(1) : null;
+    const target = (fromHash && document.getElementById(fromHash)) ? fromHash :
+                   (sections.find(s => s.classList.contains('active'))?.id || sections[0]?.id);
+    if (target) show(target);
+
+    // Ajax submit helper
+    document.querySelectorAll('form[data-ajax]').forEach(form => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const res = await fetch('actions.php', { method:'POST', body: fd });
+        await res.text(); // ignore body; we reload section simply
+        location.reload();
+      });
+    });
   });
-});
+})();

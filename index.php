@@ -6,28 +6,37 @@ require __DIR__ . '/lib/google.php';
 
 use App\DB;
 use App\Util;
-use App\Crypto;
 use App\GoogleCtx;
 
 $pdo = DB::conn();
-$google = new GoogleCtx();
-if (session_status() === PHP_SESSION_NONE) session_start();
 
-// First run: ensure DB schema
-if (!file_exists(__DIR__ . '/data/app.db')) {
-    require __DIR__ . '/init_db.php';
+/* Self-heal schema if lists table missing */
+$hasLists = $pdo->query("SELECT name FROM sqlite_schema WHERE type='table' AND name='lists'")
+                ->fetchColumn();
+if (!$hasLists) {
+  require __DIR__ . '/init_db.php';
 }
 
-// Load lists and items
-$lists = $pdo->query('SELECT `key`, name FROM lists ORDER BY id')->fetchAll();
+/* Data */
+$lists = $pdo->query('SELECT "key", name FROM lists ORDER BY id')->fetchAll();
 $grouped = [];
 foreach ($lists as $ls) {
-    $key = $ls['key'];
-    $stmt = $pdo->prepare('SELECT * FROM items WHERE list_key = ? ORDER BY created_at DESC');
-    $stmt->execute([$key]);
-    $grouped[$key] = $stmt->fetchAll();
+  $key = $ls['key'];
+  $stmt = $pdo->prepare('SELECT * FROM items WHERE list_key = ? ORDER BY created_at DESC');
+  $stmt->execute([$key]);
+  $grouped[$key] = $stmt->fetchAll();
 }
 
+$google = new GoogleCtx();
+if (isset($_GET['disconnect_google'])) {
+  @unlink(__DIR__ . '/data/google_token.json');
+  if (session_status() === PHP_SESSION_NONE) session_start();
+  unset($_SESSION['google_access']);
+  header('Location: index.php');
+  exit;
+}
+
+if (session_status() === PHP_SESSION_NONE) session_start();
 ?>
 <!doctype html>
 <html lang="en">
@@ -36,6 +45,7 @@ foreach ($lists as $ls) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Work Organizer — 12 Lists</title>
   <link rel="stylesheet" href="assets/styles.css">
+  <noscript><style>.section{display:block!important}</style></noscript>
 </head>
 <body>
 <div class="container">
@@ -51,7 +61,7 @@ foreach ($lists as $ls) {
       <?php elseif ($google->authUrl()): ?>
         <a class="btn primary" href="<?= Util::h($google->authUrl()) ?>">Connect Google</a>
       <?php else: ?>
-        <span class="small">Google features unavailable (install composer & credentials)</span>
+        <span class="small">Google features unavailable</span>
       <?php endif; ?>
     </div>
   </div>
@@ -59,14 +69,19 @@ foreach ($lists as $ls) {
   <div class="card">
     <div class="tabbar">
       <?php foreach ($lists as $i=>$ls): ?>
-        <button data-target="<?= Util::h($ls['key']) ?>"><?= Util::h($ls['name']) ?></button>
+        <button data-target="<?= Util::h($ls['key']) ?>" class="<?= $i===0 ? 'active' : '' ?>">
+          <?= Util::h($ls['name']) ?>
+        </button>
       <?php endforeach; ?>
-      <button data-target="dashboard">Dashboard</button>
+      <button data-target="dashboard" class="">Dashboard</button>
       <button data-target="settings">Settings</button>
     </div>
 
-    <?php foreach ($lists as $ls): $key=$ls['key']; $name=$ls['name']; ?>
-      <section class="section" id="<?= Util::h($key) ?>">
+    <?php foreach ($lists as $i=>$ls):
+      $key=$ls['key']; $name=$ls['name'];
+      $activeClass = ($i===0) ? 'active' : '';
+    ?>
+      <section class="section <?= $activeClass ?>" id="<?= Util::h($key) ?>">
         <div class="grid cols-2">
           <div class="card">
             <h3><?= Util::h($name) ?></h3>
@@ -74,56 +89,54 @@ foreach ($lists as $ls) {
               <input type="hidden" name="action" value="add_item">
               <input type="hidden" name="list_key" value="<?= Util::h($key) ?>">
               <input type="hidden" name="csrf" value="<?= Util::csrfToken() ?>">
+
               <label>Title</label>
               <input name="title" required>
               <label>Description</label>
               <textarea name="description" rows="3"></textarea>
-              <?php if (in_array($key, ['events','projects','monthly','todos','goals','learn','holidays'])): ?>
-                <div class="grid cols-3">
-                  <div>
-                    <label>Start</label>
-                    <input type="datetime-local" name="start_date">
-                  </div>
-                  <div>
-                    <label>End/Due</label>
-                    <input type="datetime-local" name="end_date">
-                  </div>
-                  <div>
-                    <label>Priority</label>
-                    <select name="priority">
-                      <option value="0">Normal</option>
-                      <option value="1">High</option>
-                      <option value="2">Critical</option>
-                    </select>
-                  </div>
+
+              <?php if (in_array($key,['events','projects','monthly','todos','goals','learn','holidays'])): ?>
+              <div class="grid cols-3">
+                <div><label>Start</label><input type="datetime-local" name="start_date"></div>
+                <div><label>End/Due</label><input type="datetime-local" name="end_date"></div>
+                <div><label>Priority</label>
+                  <select name="priority">
+                    <option value="0">Normal</option>
+                    <option value="1">High</option>
+                    <option value="2">Critical</option>
+                  </select>
                 </div>
+              </div>
               <?php endif; ?>
-              <?php if (in_array($key, ['links'])): ?>
-                <label>URL</label>
-                <input name="url" placeholder="https://...">
+
+              <?php if ($key==='links'): ?>
+                <label>URL</label><input name="url" placeholder="https://...">
               <?php endif; ?>
+
               <?php if ($key==='contacts'): ?>
-                <div class="grid cols-3">
-                  <div><label>Email</label><input name="contact_email" type="email"></div>
-                  <div><label>Phone</label><input name="contact_phone"></div>
-                  <div><label>Organization</label><input name="organization"></div>
-                </div>
+              <div class="grid cols-3">
+                <div><label>Email</label><input type="email" name="contact_email"></div>
+                <div><label>Phone</label><input name="contact_phone"></div>
+                <div><label>Organization</label><input name="organization"></div>
+              </div>
               <?php endif; ?>
+
               <?php if ($key==='accounts'): ?>
                 <label>Secure note (encrypted if SECRET_KEY is set)</label>
                 <textarea name="secret_note" rows="3" placeholder="e.g., username hints, not raw passwords"></textarea>
               <?php endif; ?>
+
               <?php if ($key==='events' && $google->ready): ?>
                 <div class="flex"><label><input type="checkbox" name="sync_calendar" value="1"> Add to Google Calendar</label></div>
               <?php endif; ?>
               <?php if ($key==='contacts' && $google->ready): ?>
                 <div class="flex"><label><input type="checkbox" name="sync_contact" value="1"> Create in Google Contacts</label></div>
               <?php endif; ?>
-              <div class="controls">
-                <button class="btn ok" type="submit">Add</button>
-              </div>
+
+              <div class="controls"><button class="btn ok" type="submit">Add</button></div>
             </form>
           </div>
+
           <div class="card">
             <div class="list">
               <?php foreach ($grouped[$key] ?? [] as $it): ?>
@@ -148,8 +161,7 @@ foreach ($lists as $ls) {
                     <button class="btn bad" name="action" value="delete_item">Delete</button>
                   </form>
                 </div>
-              <?php endforeach; ?>
-              <?php if (empty($grouped[$key])): ?>
+              <?php endforeach; if (empty($grouped[$key])): ?>
                 <div class="small">No items yet.</div>
               <?php endif; ?>
             </div>
@@ -162,23 +174,31 @@ foreach ($lists as $ls) {
       <div class="grid cols-3">
         <div class="card">
           <h3>Today / Upcoming</h3>
-          <ul class="list">
+          <div class="list">
           <?php
-            $up = $pdo->query("SELECT * FROM items WHERE end_date IS NOT NULL AND datetime(end_date) >= datetime('now') AND datetime(end_date) <= datetime('now','+7 days') ORDER BY end_date LIMIT 20")->fetchAll();
+            $up = $pdo->query("SELECT * FROM items
+              WHERE end_date IS NOT NULL
+                AND datetime(end_date) >= datetime('now')
+                AND datetime(end_date) <= datetime('now','+7 days')
+              ORDER BY end_date LIMIT 20")->fetchAll();
             foreach ($up as $it): ?>
               <div class="item">
                 <div style="flex:1">
                   <h4><?= Util::h($it['title']) ?></h4>
                   <div class="small">Due <?= Util::h($it['end_date']) ?> · <?= Util::h($it['list_key']) ?></div>
                 </div>
-                <form data-ajax method="post" action="actions.php"><input type="hidden" name="csrf" value="<?= Util::csrfToken() ?>"><input type="hidden" name="id" value="<?= (int)$it['id'] ?>"><button class="btn" name="action" value="mark_done">Done</button></form>
+                <form data-ajax method="post" action="actions.php">
+                  <input type="hidden" name="csrf" value="<?= Util::csrfToken() ?>">
+                  <input type="hidden" name="id" value="<?= (int)$it['id'] ?>">
+                  <button class="btn" name="action" value="mark_done">Done</button>
+                </form>
               </div>
           <?php endforeach; if (!$up) echo '<div class="small">Nothing due in the next 7 days.</div>'; ?>
-          </ul>
+          </div>
         </div>
 
         <div class="card">
-          <h3>Quick Add To‑do</h3>
+          <h3>Quick Add To-do</h3>
           <form data-ajax method="post" action="actions.php">
             <input type="hidden" name="action" value="add_item">
             <input type="hidden" name="list_key" value="todos">
@@ -214,8 +234,8 @@ foreach ($lists as $ls) {
 
     <section class="section" id="settings">
       <h3>Settings</h3>
-      <p class="small">DB path: <?= App\DB::env('DB_PATH', 'data/app.db') ?></p>
-      <p class="small">For Google Calendar/Contacts: install dependencies with Composer and place <span class="kbd">google_credentials.json</span> in project root, then click “Connect Google”.</p>
+      <p class="small">DB: <?= App\DB::env('DB_PATH', 'data/app.db') ?></p>
+      <p class="small">For Google Calendar/Contacts: install Composer deps and place <span class="kbd">google_credentials.json</span> in project root; then click “Connect Google”.</p>
     </section>
   </div>
   <footer>Made with PHP + SQLite. Keep it simple. ✨</footer>
